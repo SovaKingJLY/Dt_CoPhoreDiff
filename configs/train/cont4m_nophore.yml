@@ -1,0 +1,94 @@
+# CoPhoreDiff Stage-2 Continuation Training (No-Pharmacophore Baseline): 1.0M -> 4.0M cumulative samples
+#   - Initializes from Stage-1 250k EMA checkpoint (no_phore_250k.pt, 1.0M samples from Job 93201)
+#   - 4xA40 DDP: per_gpu_batch=2 => effective_batch=8 (matches official DiffGui batch_size=8 & g10/g15/g20)
+#   - 375,000 steps x 8 = +3,000,000 samples => 4,000,000 total samples (strict 1:1 sample parity)
+#   - Warm-restart cosine LR (1e-4 -> 5e-6, warmup=2000), ModelEMA (decay=0.999), pure FP32+TF32
+#   - Exact 100k-sample validation milestones: val_freq=12500 (125k=2.0M, 250k=3.0M, 375k=4.0M)
+model:
+  name: diffgui
+  phore:
+    enabled: false
+    discrete_cfg: logprob
+  node_dim: 256
+  edge_dim: 64
+  class_dim: 5
+  class_emb_dim: 10
+  edge_feat_dim: 4
+  node_indicator: True
+  bond_len_loss: True
+  center_pos_mode: protein
+  knn: 32
+  cutoff_mode: knn
+  train_mode: ori # [ori, no_bond, no_lab, no_both]
+  denoiser:
+    backbone: EGNN
+    num_blocks: 9
+    cutoff: 15
+    use_gate: True
+  diff:
+    num_timesteps: 1000
+    time_dim: 10
+    categorical_space: discrete
+    diff_pos:
+      beta_schedule: advance
+      scale_start: 0.9999
+      scale_end: 0.0001
+      width: 3
+    diff_atom:
+      init_prob: tomask
+      beta_schedule: advance
+      scale_start: 0.9999
+      scale_end: 0.0001
+      width: 3
+    diff_bond:
+      init_prob: absorb
+      beta_schedule: segment
+      time_segment: [600, 400]
+      segment_diff:
+        - scale_start: 0.9999
+          scale_end: 0.001
+          width: 3
+        - scale_start: 0.001
+          scale_end: 0.0001
+          width: 2
+
+train:
+  seed: 2024
+  fixed_val_seed: True
+  val_seed: 12023
+  ema_decay: 0.999
+  ema_warmup: False
+  batch_size: 2
+  num_workers: 4
+  threshold: 0.1
+  pin_memory: True
+  max_iters: 375000
+  val_freq: 12500
+  train_report_iter: 100
+  pos_noise_std: 0.05
+  max_grad_norm: 50.0
+  use_amp: False
+  resume: False
+  resume_ckpt: None
+  prev_model: True
+  prev_ckpt: ../init_ckpt.pt
+  optimizer:
+    type: adamw
+    lr: 1.e-4
+    weight_decay: 1.e-4
+    beta1: 0.99
+    beta2: 0.999
+  scheduler:
+    type: warmup_cosine
+    warmup_iters: 2000
+    total_iters: 375000
+    min_lr: 5.e-6
+
+data:
+  name: protein_ligand_phore
+  path: ../outputs/full_ancphore_affinity/PDBbind_v2020_pocket10_ancphore_affinity.lmdb
+  split: data/phore_split_ids.json
+  transform:
+    ligand_atom_mode: aromatic # [basic, aromatic, full]
+    random_rot: False
+    sample: False

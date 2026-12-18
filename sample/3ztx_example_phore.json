@@ -1,0 +1,44 @@
+[
+  {
+    "type": "HD",
+    "pos": [
+      12.352,
+      3.006,
+      5.946
+    ],
+    "direction": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "has_direction": true
+  },
+  {
+    "type": "AR",
+    "pos": [
+      13.072,
+      0.95,
+      5.133
+    ],
+    "direction": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "has_direction": true
+  },
+  {
+    "type": "HA",
+    "pos": [
+      9.666,
+      5.987,
+      5.902
+    ],
+    "direction": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "has_direction": true
+  }
+]

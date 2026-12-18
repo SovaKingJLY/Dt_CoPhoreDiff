@@ -1,0 +1,40 @@
+model:
+  checkpoint: logs/REPLACE_WITH_RUN/checkpoints/success/REPLACE_WITH_ITERATION.pt
+  target: sample/3ztx_pocket.pdb
+  ligand: None
+  frag: None
+  gen_mode: denovo # [denovo, frag_cond, frag_diff]
+  logp: 2.00
+  tpsa: 100
+  sa: 1.00
+  qed: 0.80
+  aff: 9.00
+
+sample:
+  raw_only: false # true exports raw joint tensors without reconstruction or docking
+  seed: 2023
+  batch_size: 2
+  num_mols: 10
+  save_traj_prob: 0.02
+  sample: True
+  sample_method: priori
+  mode: pocket # pocket or test
+  test_id: 0 # 0 ~ 99
+  add_edge: None
+  gui_strength: 1.5
+  phore_gui_strength: 0.0 # disables CFG extrapolation on pharmacophores
+  discrete_cfg: logprob # 'legacy' (cond+uncond) or 'logprob' ((1+w)*log p_c - w*log p_u)
+  # phore_min_k: 1 # optional lower bound on sampled K
+  # phore_max_k: 6 # optional upper bound on sampled K
+  # phore_k: 6     # optional explicit count; otherwise use checkpoint training prior
+
+data:
+  name: protein_ligand_phore
+  path: ../outputs/full_ancphore_affinity/PDBbind_v2020_pocket10_ancphore_affinity.lmdb
+  split: data/phore_split_ids.json
+  protein_root: data/PDBbind_v2020
+  dataset: pdbbind # [pdbbind, crossdocked]
+  transform:
+    ligand_atom_mode: aromatic # [basic, aromatic, full]
+    random_rot: False
+    sample: False

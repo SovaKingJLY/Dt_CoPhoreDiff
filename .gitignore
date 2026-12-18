@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Data, Checkpoints & Logs
+*.lmdb
+*.lmdb-lock
+*.pt
+!checkpoints/cophorediff_*.pt
+*.pth
+*.ckpt
+*.npz
+*.sdf
+*.pdbqt
+logs/
+outputs/
+slurm_logs/
+*.log
+*.out
+*.err
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

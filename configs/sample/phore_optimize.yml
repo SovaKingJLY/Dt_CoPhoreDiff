@@ -1,0 +1,63 @@
+# Unified Dual-Scale Masked Co-Denoising for Lead Optimization (all tasks run on-manifold t = 999 -> 0):
+#
+#   1. Pharmacophore-Guided Scaffold Hopping / Perturbation Correction (no fixed atoms):
+#        gen_mode: denovo, frag: None, phore_input: <anchors.json>, phore_release_t: 500
+#        (Optional: set phore_complete: true or phore_k > K_fix to let the model freely generate
+#         additional pocket pharmacophores alongside your anchored hotspots.)
+#
+#   2. Pharmacophore-Targeted Fragment Growing / Linking / Merging (default template below):
+#        gen_mode: frag_diff, frag: <core_or_frags.sdf>, phore_input: <target_anchors.json>,
+#        phore_release_t: 500, frag_release_t: 0 (keep fragment intact through t=0, matching DiffGui frag_diff)
+#        (Optional: set frag_grow_atoms: [8, 16] to explicitly control added heavy-atom count,
+#         and phore_complete: true if phore_input only lists newly added subpocket hotspots.)
+#
+#   3. Traditional Fragment Growing / Linking / Merging (DiffGui frag_diff special case):
+#        gen_mode: frag_diff, frag: <core_or_frags.sdf>, phore_input: None
+#        (CoPhoreDiff freely generates pocket pharmacophores to guide the grown/linked moiety.)
+#
+#   4. Hard-Clamped Pharmacophore Ablation / Counterfactual Test:
+#        set phore_freeze: true and remove/comment phore_release_t
+model:
+  checkpoint: logs/REPLACE_WITH_RUN/checkpoints/success/REPLACE_WITH_ITERATION.pt
+  target: sample/3ztx_pocket.pdb
+  ligand: None # optional; only required for legacy SDEdit refinement (denovo + t_start)
+  frag: sample/3ztx_frag.sdf # set to None for pharmacophore-only scaffold hopping
+  gen_mode: frag_diff # 'denovo' (scaffold hopping) or 'frag_diff' (fragment growing/linking/merging)
+  logp: 2.00
+  tpsa: 100
+  sa: 1.00
+  qed: 0.80
+  aff: 9.00
+
+sample:
+  raw_only: false
+  seed: 2023
+  batch_size: 2
+  num_mols: 10
+  save_traj_prob: 0.02
+  sample: True
+  sample_method: priori # atom count automatically exceeds frag size in frag_diff mode
+  mode: pocket
+  test_id: 0
+  add_edge: None
+  gui_strength: 1.5
+  phore_gui_strength: 0.0 # prevents CFG from pushing released pharmacophores off-target
+  discrete_cfg: logprob # normalized log-prob CFG: (1+w)*log p_c - w*log p_u
+  phore_input: sample/3ztx_example_phore.json # [{"type":"HD","pos":[x,y,z],"direction":[dx,dy,dz],"has_direction":true}, ...]
+  phore_release_t: 500 # clamp anchors for step >= 500, then release for bidirectional joint refinement (step < 500)
+  phore_freeze: false # set true (and unset phore_release_t) for hard-clamped ablation only
+  phore_complete: false # true: keep K_fix input anchors and freely co-generate extra pocket pharmacophores up to K<=6
+  # phore_k: 6 # optional explicit total pharmacophore count K in [K_fix, 6]
+  frag_release_t: 0 # 0 (default): keep fragment clamped through t=0 (exact DiffGui frag_diff); >0 allows late relaxation
+  # frag_grow_atoms: [8, 16] # optional: explicitly grow [min_add, max_add] heavy atoms onto frag
+
+data:
+  name: protein_ligand_phore
+  path: ../outputs/full_ancphore_affinity/PDBbind_v2020_pocket10_ancphore_affinity.lmdb
+  split: data/phore_split_ids.json
+  protein_root: data/PDBbind_v2020
+  dataset: pdbbind
+  transform:
+    ligand_atom_mode: aromatic
+    random_rot: False
+    sample: False
