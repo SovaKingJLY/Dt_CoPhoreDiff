@@ -6,6 +6,27 @@ CoPhoreDiff introduces a joint pharmacophore–ligand diffusion process built on
 
 ---
 
+## Fixed dual-time conditioning
+
+Use [phore_dt_gamma.yml](configs/train/phore_dt_gamma.yml) instead of
+`phore.yml` for the matched comparison. Only `model.phore.time_mode` changes.
+Missing mode means `legacy`, including the pretrained checkpoints in this repo.
+
+For global transition index k and N steps, ligand time is k and pharmacophore
+time is (N-1) * (k/(N-1))^gamma. The latter stays fractional. Pharmacophore
+nodes and incident relations receive this local clock; base nodes and edges
+keep k. The existing transition tables already encode the same warp, so
+forward noise, posterior updates and inpainting still index them by k.
+No double warp, additional reverse passes, hover refresh or independent
+time-pair training. Gamma is fixed by the training configuration. Do not
+substitute a different gamma when loading saved transition buffers.
+
+Validation records both clocks in fixed mode and groups ligand errors by
+ligand time. Run the NumPy/YAML checks with
+`python -m unittest discover -s tests -p test_time_schedule.py`.
+The joint forward/backward and sampling checks in `test_phore_inplace.py`
+require the full PyTorch/PyG environment.
+
 ## Key Features
 
 - **Asynchronous Co-Diffusion ($\gamma > 1$)**: Pharmacophore positions, types, and directional vectors follow an accelerated noise schedule $S(u^\gamma)$ (e.g., $\gamma = 1.5$ or $2.0$), allowing key interaction anchors to crystallize earlier than ligand atoms within the same reverse diffusion trajectory.

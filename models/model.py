@@ -8,6 +8,7 @@ from models.egnn import EgnnNet
 from .common import *
 from .diffusion import *
 from .phore import phore_edges
+from .time_schedule import gamma_clock
 from .phore_direction import PhoreDirection, validate_directions
 
 
@@ -71,6 +72,11 @@ class DiffGui(Module):
 
         self.phore_config = getattr(config, 'phore', {})
         self.phore_enabled = self.phore_config.get('enabled', False)
+        self.time_mode = self.phore_config.get('time_mode', 'legacy')
+        if self.time_mode not in ('legacy', 'fixed_gamma'):
+            raise ValueError(f'Unknown model.phore.time_mode: {self.time_mode!r}')
+        if self.time_mode == 'fixed_gamma' and not self.phore_enabled:
+            raise ValueError('fixed_gamma requires model.phore.enabled')
         self.discrete_cfg = str(self.phore_config.get('discrete_cfg', getattr(config, 'discrete_cfg', 'legacy')))
         if self.discrete_cfg not in ('legacy', 'logprob'):
             raise ValueError(f"Unsupported discrete_cfg: {self.discrete_cfg!r} (expected 'legacy' or 'logprob')")
@@ -88,6 +94,12 @@ class DiffGui(Module):
             if schedule.beta_schedule != 'advance':
                 raise ValueError('Differentiated pharmacophore schedule requires advance position schedule')
             self.phore_gamma = float(self.phore_config.get('gamma', 1.5))
+            if self.time_mode == 'fixed_gamma':
+                # advance_schedule already samples alpha_bar at the warped clock.
+                # Use this table for conditioning only, never to re-index betas.
+                clock = gamma_clock(self.num_timesteps, self.phore_gamma)
+                self.register_buffer('phore_clock', torch.tensor(clock, dtype=torch.float32),
+                                     persistent=False)
             self.phore_min_snr_gamma = self.phore_config.get('min_snr_gamma', None)
             if self.phore_min_snr_gamma is not None:
                 self.phore_min_snr_gamma = float(self.phore_min_snr_gamma)
@@ -206,6 +218,12 @@ class DiffGui(Module):
         sub_edge_type, sub_edge_index = self._get_edge_type(sub_edge_index, ligand_mask)
         return all_pos, all_batch, ligand_mask, sub_edge_index, sub_edge_type
 
+    def local_times(self, t):
+        """Return the two graph-level clocks for any batch, including stacked CFG."""
+        if self.time_mode == 'fixed_gamma':
+            return t, self.phore_clock.index_select(0, t)
+        return t, t
+
     def forward(
         self, protein_node, protein_pos, protein_batch, 
         ligand_node_pert, ligand_pos_pert, ligand_batch,
@@ -217,6 +235,7 @@ class DiffGui(Module):
         """
         Predict Ligand at step `0` given perturbed Ligand at step `t` with hidden dims and time step
         """
+        t, t_phore = self.local_times(t)
         # 1 node, edge and time embedding
         time_embed_node = self.time_emb(t.index_select(0, ligand_batch))
         class_embed_node = self.class_emb(lab.index_select(0, ligand_batch))
@@ -263,7 +282,7 @@ class DiffGui(Module):
             counts = torch.bincount(phore_batch, minlength=len(t))
             if len(counts) != len(t) or torch.any((counts < 1) | (counts > 6)):
                 raise ValueError('Each graph requires 1..6 pharmacophores')
-            phore_h = torch.cat((self.phore_node_embedder(phore_type_pert), self.time_emb(t[phore_batch])), -1)
+            phore_h = torch.cat((self.phore_node_embedder(phore_type_pert), self.time_emb(t_phore[phore_batch])), -1)
             if self.config.node_indicator:
                 phore_h = torch.cat((phore_h, phore_h.new_full((len(phore_h), 1), 2)), -1)
             n_base = len(all_node_h)
@@ -291,14 +310,23 @@ class DiffGui(Module):
                 extra_denoiser_args['direction_context'] = (self.phore_direction_net, phore_direction_pert,
                     phore_valid_pert, phore_mask, all_node_batch)
 
+        # Phore nodes and all phore relations are appended after the base graph.
+        node_clock = t.index_select(0, all_node_batch)
+        edge_clock = t.index_select(0, all_edge_batch)
+        if self.time_mode == 'fixed_gamma':
+            node_clock = torch.cat((node_clock[:n_base].float(), t_phore[phore_batch]))
+            n_base_edges = all_edge_index.size(1) - p_edges.size(1)
+            edge_clock = torch.cat((edge_clock[:n_base_edges].float(),
+                                    t_phore[all_edge_batch[n_base_edges:]]))
+
         # 3 diffuse to get the updated node embedding and bond embedding
         node_h, node_pos, edge_h = self.denoiser(
             node_h=all_node_h,
             node_pos=all_node_pos, 
             edge_h=all_edge_h, 
             edge_index=all_edge_index,
-            node_time=t.index_select(0, all_node_batch).unsqueeze(-1) / self.num_timesteps,
-            edge_time=t.index_select(0, all_edge_batch).unsqueeze(-1) / self.num_timesteps,
+            node_time=node_clock.unsqueeze(-1) / self.num_timesteps,
+            edge_time=edge_clock.unsqueeze(-1) / self.num_timesteps,
             ligand_mask=ligand_mask, **extra_denoiser_args
         )
         
@@ -451,8 +479,10 @@ class DiffGui(Module):
             loss_dict['loss_phore'] = loss_phore
             loss_dict['loss'] = loss_dict['loss'] + self.phore_config.get('loss_weight', 1.) * loss_phore
             # Per-graph records allow recovery-versus-ligand-error analysis by timestep.
+            if self.time_mode == 'fixed_gamma':
+                pred_dict['ligand_timestep'] = time_step
             pred_dict.update(
-                phore_timestep=time_step,
+                phore_timestep=self.local_times(time_step)[1],
                 phore_pos_mse=scatter_mean(pos_sq / 3, phore_batch, dim=0),
                 phore_type_mse=scatter_mean(type_sq / 10, phore_batch, dim=0),
                 phore_type_accuracy=scatter_mean((preds['pred_phore_type'].argmax(-1) == phore_type).float(), phore_batch, dim=0),

@@ -206,7 +206,9 @@ def validate(args, config, model, val_loader, scheduler, logger, writer, it):
                             row[key] = pred_dict[key][graph].item()
                         if model.phore_direction_enabled and row['phore_direction_valid_count'] == 0:
                             row['phore_direction_cosine_error'] = None
-                        t_g = row['phore_timestep']
+                        if 'ligand_timestep' in pred_dict:
+                            row['ligand_timestep'] = pred_dict['ligand_timestep'][graph].item()
+                        t_g = row.get('ligand_timestep', row['phore_timestep'])
                         mse_g = row['ligand_pos_mse']
                         if t_g < 300:
                             low_t_lig_mse.append(mse_g)

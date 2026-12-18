@@ -70,6 +70,28 @@ class InplaceTests(unittest.TestCase):
             torch.testing.assert_close(pred[key], pred2[key], rtol=0, atol=0)
         torch.testing.assert_close(loss['loss'], loss2['loss'], rtol=0, atol=0)
 
+    def test_fixed_gamma_clocks_and_checkpoint(self):
+        cfg = config()
+        legacy = DiffGui(cfg, 28, 16, 5)
+        cfg = copy.deepcopy(cfg)
+        cfg.phore.time_mode = 'fixed_gamma'
+        model = DiffGui(cfg, 28, 16, 5)
+        model.load_state_dict(legacy.state_dict(), strict=True)
+        t = torch.tensor([1, 2, 1, 2])
+        l, p = model.local_times(t)
+        torch.testing.assert_close(l, t)
+        torch.testing.assert_close(p, 3 * (t.float()/3)**1.5)
+        data = inputs()
+        loss, pred = model.get_loss(**data)
+        l = pred['ligand_timestep']
+        torch.testing.assert_close(pred['phore_timestep'], 3 * (l.float()/3)**1.5)
+        self.assertTrue(torch.isfinite(loss['loss']))
+        loss['loss'].backward()
+        out = model.sample(2, **{k: data[k] for k in ('protein_node', 'protein_pos', 'protein_batch',
+                           'ligand_batch', 'halfedge_index', 'halfedge_batch', 'batch_lab')},
+                           gui_strength=1., phore_counts=[2, 3])
+        self.assertTrue(torch.isfinite(out['phore']['pos']).all())
+
     def test_joint_backward_and_sampling(self):
         model = DiffGui(config(), 28, 16, 5)
         data = inputs()
